@@ -3,6 +3,8 @@
 
 pub mod types;
 pub mod tray;
+/// Pure window placement math for opening windows on the right monitor.
+pub mod placement;
 /// Wayland global shortcuts shared by the desktop applications.
 #[cfg(feature = "portal-hotkey")]
 pub mod portal_hotkey;

@@ -14,6 +14,8 @@ synapt-core is the shared type library for the Synapt ecosystem. It defines the 
 - `types::peer` — `Peer`, `TrustedPeer`, `PeerStatus`: LAN device discovery and trust state
 - `types::transfer` — `TransferId`, `TransferStatus`: file transfer tracking
 - `types::clip` — `Clip`, `ClipType`: clipboard entry shared with SynaptClip
+- `types::clip_snapshot` — `ClipSummary`, `ClipSnapshot` and their caps: bounded text clip lists exchanged between SynaptClip, Synapt and trusted peers
+- `placement` — `Point`, `Rect`, `MonitorInfo`, `ScreenMode` and pure functions that pick a monitor and centre a window in physical pixels
 - `types::error` — `CoreError`: base error type for cross-crate boundaries
 
 ## What this crate does not contain
