@@ -152,6 +152,89 @@ pub fn place_window(
     Some((center_in(monitor.usable_area(), width, height), monitor))
 }
 
+/// Where a window sits on its chosen monitor.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Spot {
+    /// Centred in the usable area.
+    #[default]
+    Center,
+    /// Centred horizontally, a margin below the top of the usable area.
+    TopCenter,
+    /// Centred horizontally, a margin above the bottom of the usable area.
+    BottomCenter,
+    /// Beside the cursor, kept fully inside the usable area.
+    NearCursor,
+}
+
+/// Place a physical window size at the top or bottom centre of an area, `margin`
+/// pixels from that edge. A window larger than the area is shrunk to fit, and a
+/// margin that does not fit is reduced so the window stays inside.
+pub fn edge_center_in(area: Rect, width: u32, height: u32, top: bool, margin: u32) -> Rect {
+    let centred = center_in(area, width, height);
+    let spare = area.height - centred.height;
+    let margin = margin.min(spare);
+    let y = if top {
+        i64::from(area.y) + i64::from(margin)
+    } else {
+        i64::from(area.y) + i64::from(area.height) - i64::from(centred.height) - i64::from(margin)
+    };
+    Rect { y: clamp_i32(y), ..centred }
+}
+
+/// Place a physical window size beside `point`: `offset` pixels below and to the
+/// right, flipped to the other side when it would cross the right or bottom
+/// edge, and finally clamped so the whole window lies inside `area`.
+pub fn near_point_in(area: Rect, point: Point, width: u32, height: u32, offset: u32) -> Rect {
+    let width = width.min(area.width);
+    let height = height.min(area.height);
+    let (left, top) = (i64::from(area.x), i64::from(area.y));
+    let (right, bottom) = (left + i64::from(area.width), top + i64::from(area.height));
+    let (w, h, off) = (i64::from(width), i64::from(height), i64::from(offset));
+    let (px, py) = (i64::from(point.x), i64::from(point.y));
+
+    let mut x = px + off;
+    if x + w > right {
+        x = px - off - w;
+    }
+    let mut y = py + off;
+    if y + h > bottom {
+        y = py - off - h;
+    }
+    let x = x.clamp(left, right - w);
+    let y = y.clamp(top, bottom - h);
+    Rect { x: clamp_i32(x), y: clamp_i32(y), width, height }
+}
+
+/// Full placement at a spot: pick the monitor like [`place_window`], size the
+/// window for its scale factor and place it at `spot` in the usable area.
+/// `margin` and the cursor offset are logical pixels, scaled per monitor.
+/// [`Spot::NearCursor`] falls back to [`Spot::BottomCenter`] when the cursor
+/// is unknown or not on the chosen monitor (for example in primary mode).
+pub fn place_window_at(
+    monitors: &[MonitorInfo],
+    cursor: Option<Point>,
+    mode: ScreenMode,
+    size: LogicalSize,
+    spot: Spot,
+    margin: f64,
+) -> Option<(Rect, MonitorInfo)> {
+    let monitor = *pick_monitor(monitors, cursor, mode)?;
+    let (width, height) = to_physical(size, monitor.scale_factor);
+    let (margin_px, _) = to_physical(LogicalSize { width: margin, height: 0.0 }, monitor.scale_factor);
+    let area = monitor.usable_area();
+    let on_monitor = cursor.filter(|p| monitor.bounds.contains(*p));
+    let frame = match (spot, on_monitor) {
+        (Spot::Center, _) => center_in(area, width, height),
+        (Spot::TopCenter, _) => edge_center_in(area, width, height, true, margin_px),
+        (Spot::NearCursor, Some(point)) => near_point_in(area, point, width, height, margin_px),
+        (Spot::BottomCenter, _) | (Spot::NearCursor, None) => {
+            edge_center_in(area, width, height, false, margin_px)
+        }
+    };
+    Some((frame, monitor))
+}
+
 fn clamp_i32(value: i64) -> i32 {
     value.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
 }
@@ -284,6 +367,108 @@ mod tests {
         let mut empty = monitor(rect(0, 0, 1000, 1000), 1.0, true);
         empty.work_area = rect(0, 0, 0, 0);
         assert_eq!(empty.usable_area(), rect(0, 0, 1000, 1000));
+    }
+
+    fn inside(area: Rect, frame: Rect) -> bool {
+        i64::from(frame.x) >= i64::from(area.x)
+            && i64::from(frame.y) >= i64::from(area.y)
+            && i64::from(frame.x) + i64::from(frame.width) <= i64::from(area.x) + i64::from(area.width)
+            && i64::from(frame.y) + i64::from(frame.height) <= i64::from(area.y) + i64::from(area.height)
+    }
+
+    #[test]
+    fn edge_center_respects_margin_and_work_area() {
+        let area = rect(0, 25, 1000, 950);
+        let bottom = edge_center_in(area, 400, 200, false, 40);
+        assert_eq!(bottom, rect(300, 25 + 950 - 200 - 40, 400, 200));
+        let top = edge_center_in(area, 400, 200, true, 40);
+        assert_eq!(top, rect(300, 65, 400, 200));
+    }
+
+    #[test]
+    fn edge_center_shrinks_margin_and_window_to_fit() {
+        let area = rect(-800, -600, 800, 600);
+        let tight = edge_center_in(area, 300, 580, false, 100);
+        assert_eq!(tight, rect(-800 + 250, -600, 300, 580));
+        assert!(inside(area, tight));
+        let huge = edge_center_in(area, 5000, 5000, true, 100);
+        assert_eq!(huge, area);
+    }
+
+    #[test]
+    fn near_point_sits_below_right_and_flips_at_edges() {
+        let area = rect(0, 0, 1000, 800);
+        assert_eq!(near_point_in(area, Point { x: 100, y: 100 }, 300, 200, 10), rect(110, 110, 300, 200));
+        // Near the right edge it flips left; near the bottom it flips up.
+        assert_eq!(near_point_in(area, Point { x: 950, y: 700 }, 300, 200, 10), rect(640, 490, 300, 200));
+    }
+
+    #[test]
+    fn near_point_is_always_fully_inside() {
+        let area = rect(2560, 25, 1920, 1055);
+        for (x, y) in [(2560, 25), (4479, 1079), (2561, 1079), (4479, 26), (3500, 500), (0, 0), (99999, -5)] {
+            let frame = near_point_in(area, Point { x, y }, 700, 300, 12);
+            assert!(inside(area, frame), "cursor ({x}, {y}) gave {frame:?}");
+        }
+        let small = near_point_in(rect(0, 0, 200, 100), Point { x: 50, y: 50 }, 700, 300, 12);
+        assert_eq!(small, rect(0, 0, 200, 100));
+    }
+
+    #[test]
+    fn place_window_at_scales_the_margin_per_monitor() {
+        let mut retina = monitor(rect(0, 0, 2560, 1600), 2.0, true);
+        retina.work_area = rect(0, 50, 2560, 1550);
+        let monitors = vec![retina, monitor(rect(2560, 0, 1920, 1080), 1.0, false)];
+        let size = LogicalSize { width: 400.0, height: 100.0 };
+        let (frame, _) = place_window_at(
+            &monitors,
+            Some(Point { x: 10, y: 10 }),
+            ScreenMode::Cursor,
+            size,
+            Spot::BottomCenter,
+            24.0,
+        )
+        .expect("placement");
+        assert_eq!(frame, rect(880, 50 + 1550 - 200 - 48, 800, 200));
+        let (frame, chosen) = place_window_at(
+            &monitors,
+            Some(Point { x: 3000, y: 500 }),
+            ScreenMode::Cursor,
+            size,
+            Spot::TopCenter,
+            24.0,
+        )
+        .expect("placement");
+        assert!(!chosen.is_primary);
+        assert_eq!(frame, rect(2560 + 760, 24, 400, 100));
+    }
+
+    #[test]
+    fn near_cursor_falls_back_to_bottom_centre_off_the_chosen_monitor() {
+        let monitors = two_side_by_side();
+        let size = LogicalSize { width: 400.0, height: 100.0 };
+        let cursor = Some(Point { x: 3000, y: 500 });
+        let (near, _) =
+            place_window_at(&monitors, cursor, ScreenMode::Cursor, size, Spot::NearCursor, 10.0)
+                .expect("placement");
+        assert_eq!(near, rect(3010, 510, 400, 100));
+        // Primary mode: the cursor is on another monitor, so bottom centre of primary.
+        let (primary, chosen) =
+            place_window_at(&monitors, cursor, ScreenMode::Primary, size, Spot::NearCursor, 10.0)
+                .expect("placement");
+        assert!(chosen.is_primary);
+        assert_eq!(primary, rect(880, 1600 - 200 - 20, 800, 200));
+        let (none, _) =
+            place_window_at(&monitors, None, ScreenMode::Cursor, size, Spot::NearCursor, 10.0)
+                .expect("placement");
+        assert_eq!(none, primary);
+        assert!(place_window_at(&[], cursor, ScreenMode::Cursor, size, Spot::Center, 0.0).is_none());
+    }
+
+    #[test]
+    fn spot_serde_uses_snake_case() {
+        assert_eq!(serde_json::to_string(&Spot::BottomCenter).ok().as_deref(), Some("\"bottom_center\""));
+        assert_eq!(Spot::default(), Spot::Center);
     }
 
     #[test]

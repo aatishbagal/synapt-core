@@ -12,7 +12,8 @@ use futures_util::StreamExt;
 use serde::Serialize;
 use tokio::{sync::Mutex as AsyncMutex, task::JoinHandle};
 
-const ACTION: &str = "show-panel";
+/// Action id used by [`PortalHotkey::default`], the app's main shortcut.
+pub const DEFAULT_ACTION: &str = "show-panel";
 
 /// The binding actually granted by the desktop, rather than the requested keys.
 #[derive(Clone, Debug, Default, Serialize)]
@@ -40,10 +41,16 @@ struct Binding {
 }
 
 /// Owns one shortcut session and serializes registration and configuration.
-#[derive(Default)]
 pub struct PortalHotkey {
     binding: AsyncMutex<Option<Binding>>,
     status: Arc<Mutex<Status>>,
+    action: String,
+}
+
+impl Default for PortalHotkey {
+    fn default() -> Self {
+        Self::with_action(DEFAULT_ACTION)
+    }
 }
 
 fn read_status(status: &Mutex<Status>) -> Status {
@@ -200,6 +207,22 @@ pub fn preferred_trigger(shortcut: &str) -> Result<String, String> {
 }
 
 impl PortalHotkey {
+    /// A shortcut session whose binding uses `action` as its id. Desktops store
+    /// bindings per app and action id, so each independent shortcut of one app
+    /// needs its own id.
+    pub fn with_action(action: impl Into<String>) -> Self {
+        Self {
+            binding: AsyncMutex::new(None),
+            status: Arc::new(Mutex::new(Status::default())),
+            action: action.into(),
+        }
+    }
+
+    /// The action id this session binds.
+    pub fn action(&self) -> &str {
+        &self.action
+    }
+
     /// Return the current registration state without waiting for a consent dialog.
     pub fn status(&self) -> Status {
         read_status(&self.status)
@@ -273,9 +296,10 @@ impl PortalHotkey {
             let mut activated = portal.receive_activated().await.map_err(|e| e.to_string())?;
             let mut changed = portal.receive_shortcuts_changed().await.map_err(|e| e.to_string())?;
             let worker_session = Arc::clone(&session);
-            let response = portal.bind_shortcuts(&session, &[NewShortcut::new(ACTION, description).preferred_trigger(trigger.as_str())], None, Default::default())
+            let action = self.action.clone();
+            let response = portal.bind_shortcuts(&session, &[NewShortcut::new(action.as_str(), description).preferred_trigger(trigger.as_str())], None, Default::default())
                 .await.map_err(|e| e.to_string())?.response().map_err(|e| e.to_string())?;
-            let granted = response.shortcuts().iter().find(|s| s.id() == ACTION)
+            let granted = response.shortcuts().iter().find(|s| s.id() == action)
                 .ok_or("The desktop did not grant the shortcut")?;
             write_status(&self.status, Status { registered: true, trigger: Some(granted.trigger_description().to_string()), error: None });
             let status = Arc::clone(&self.status);
@@ -292,7 +316,7 @@ impl PortalHotkey {
                 loop {
                     tokio::select! {
                         event = activated.next() => match event {
-                            Some(event) if event.shortcut_id() == ACTION => {
+                            Some(event) if event.shortcut_id() == action => {
                                 let token = event.options().get("activation_token")
                                     .and_then(|value| <&str>::try_from(value).ok()).map(str::to_owned);
                                 activate(Activation { token, timestamp: event.timestamp().as_millis() as u32 });
@@ -302,7 +326,7 @@ impl PortalHotkey {
                         },
                         event = changed.next() => match event {
                             Some(event) => {
-                                let shortcut = event.shortcuts().iter().find(|s| s.id() == ACTION);
+                                let shortcut = event.shortcuts().iter().find(|s| s.id() == action);
                                 write_status(&status, Status {
                                     registered: shortcut.is_some(),
                                     trigger: shortcut.map(|s| s.trigger_description().to_string()),
@@ -386,6 +410,15 @@ mod tests {
             .register("io.aatish.synapt", "Synapt", "", |_| {})
             .await
             .is_err());
+    }
+
+    #[test]
+    fn default_session_keeps_the_main_action_id() {
+        assert_eq!(PortalHotkey::default().action(), DEFAULT_ACTION);
+        assert_eq!(DEFAULT_ACTION, "show-panel");
+        let second = PortalHotkey::with_action("open-paste-picker");
+        assert_eq!(second.action(), "open-paste-picker");
+        assert!(!second.status().registered);
     }
 
     #[test]
