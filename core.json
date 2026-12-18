@@ -1,9 +1,9 @@
 {
   "schema_version": 1,
-  "version": "0.2.3",
+  "version": "0.3.0",
   "apps": {
     "synapt": ">=0.5.4",
     "synapt-clip": ">=0.5.4"
   },
-  "notes": "Security maintenance: updated TLS certificate verification and bundled trust roots. Bundled into signed Synapt and SynaptClip app updates; supports app versions 0.5.4 and later."
+  "notes": "Window placement for the search and paste windows, shared clipboard types for browsing a paired device, and separate Wayland shortcuts per action. Bundled into signed Synapt and SynaptClip app updates; supports app versions 0.5.4 and later."
 }
