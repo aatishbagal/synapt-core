@@ -2,6 +2,12 @@
 All notable changes to this project are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.3.0] - 2026-12-18
+### Added
+- Window placement math: monitor choice, centering, edge and near-pointer positions, across display scales
+- ClipSnapshot and ClipSummary types with shared size limits, for browsing another device's clipboard
+- Portal shortcuts can be registered under their own action id, so one app can hold more than one Wayland shortcut
+
 ## [0.2.3] - 2026-11-16
 ### Security
 - Updated TLS certificate verification and bundled trust roots to address CVE-2026-111943

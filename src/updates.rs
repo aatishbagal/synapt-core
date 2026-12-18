@@ -349,6 +349,11 @@ mod tests {
         version.to_string()
     }
 
+    fn next_minor() -> String {
+        let version = Version::parse(VERSION).unwrap();
+        format!("{}.{}.0", version.major, version.minor + 1)
+    }
+
     fn published_json() -> String {
         serde_json::json!({
             "tag_name": format!("v{}", next_patch()), "draft": false, "prerelease": false,
@@ -551,22 +556,26 @@ mod tests {
     #[test]
     fn bundled_manifest_sets_a_minimum_app_version_only() {
         for app in ["synapt", "synapt-clip"] {
+            let required = format!("^{VERSION}");
             for version in ["0.5.4", "0.6.0", "0.9.3", "1.0.0"] {
-                assert!(bundled_status(app, version, "^0.2.2").compatible, "{app} {version}");
+                assert!(bundled_status(app, version, &required).compatible, "{app} {version}");
             }
-            assert!(!bundled_status(app, "0.5.3", "^0.2.2").compatible);
+            assert!(!bundled_status(app, "0.5.3", &required).compatible);
         }
     }
 
     #[test]
     fn caret_requirement_accepts_patches_but_not_breaking_core() {
-        assert!(bundled_status("synapt", "0.6.0", "^0.2.0").compatible);
-        assert!(!bundled_status("synapt", "0.6.0", "^0.3.0").compatible);
+        let core = Version::parse(VERSION).unwrap();
+        let this_minor = format!("^{}.{}.0", core.major, core.minor);
+        assert!(bundled_status("synapt", "0.6.0", &this_minor).compatible);
+        assert!(!bundled_status("synapt", "0.6.0", "^0.2.3").compatible);
+        assert!(!bundled_status("synapt", "0.6.0", &format!("^{}", next_minor())).compatible);
     }
 
     #[test]
     fn rejects_old_core_or_incompatible_app_without_network() {
-        assert!(!bundled_status("synapt", "0.5.4", ">=0.3.0").compatible);
+        assert!(!bundled_status("synapt", "0.5.4", &format!(">={}", next_minor())).compatible);
         assert!(!bundled_status("synapt-clip", "0.5.3", &format!("={VERSION}")).compatible);
         assert!(!bundled_status("unknown", "0.5.4", &format!("={VERSION}")).compatible);
     }
@@ -587,7 +596,7 @@ mod tests {
         let mut status = bundled_status("synapt-clip", "0.5.4", &format!("={VERSION}"));
         apply_release(
             &mut status,
-            &release("0.3.0", ">=0.6.0"),
+            &release(&next_minor(), ">=0.6.0"),
             "synapt-clip",
             "0.5.4",
         )
