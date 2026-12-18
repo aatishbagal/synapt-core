@@ -2,7 +2,7 @@
 All notable changes to this project are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## [0.3.0]
+## [0.3.0] - 2026-12-18
 ### Added
 - Window placement math: monitor choice, centering, edge and near-pointer positions, across display scales
 - ClipSnapshot and ClipSummary types with shared size limits, for browsing another device's clipboard
